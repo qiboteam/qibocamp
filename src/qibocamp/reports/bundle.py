@@ -12,11 +12,17 @@ A report can also be cut to some of its protocol runs — the folders of its
 folders go, and what lists the runs (`history.json`, the `stats` of
 `meta.json`, the cached plots of `report/`) lists only them, so the slice is
 a report of its own, shown as the original showed those runs.
+
+A lean zip leaves out the standalone exports of a run's plots — the
+`data/<run>/report-*.html` the Qibocal agent writes, each embedding all of
+Plotly: no server reads them, which draws its plots from the run's data or
+its cached `report/`, and they were three quarters of a session's archive.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import zipfile
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
@@ -32,6 +38,15 @@ STORED_SUFFIXES = frozenset(
 CHUNK_SIZE = 1 << 20
 
 Entry = tuple[str, Path | bytes]
+
+# The standalone exports of a run's plots, which a lean zip leaves out.
+_EXPORT = re.compile(r"report-[^/]*\.html")
+
+
+def is_plot_export(parts: Sequence[str]) -> bool:
+    """Whether the file at `parts`, relative to the report, is a standalone
+    export of a run's plots: `data/<run>/report-*.html`."""
+    return len(parts) == 3 and parts[0] == "data" and _EXPORT.fullmatch(parts[2]) is not None
 
 
 class _Sink:
@@ -152,15 +167,20 @@ def _sliced(path: Path, in_report: bool, keep: set[str]) -> bytes | None:
 
 
 def report_entries(
-    report_dir: Path, prefix: str, protocols: Sequence[str] | None = None
+    report_dir: Path, prefix: str, protocols: Sequence[str] | None = None, *, lean: bool = False
 ) -> list[Entry]:
-    """The files of a report, all of them or only those of some protocol runs.
+    """The files of a report, all of them or only those of some protocol runs;
+    `lean`, without the standalone exports of their plots.
 
     Asked for runs it does not have, it answers 400 naming them, before any
     byte is sent.
     """
     if not protocols:
-        return directory_entries(report_dir, prefix)
+        entries = directory_entries(report_dir, prefix)
+        if lean:
+            skip = len(Path(prefix).parts)
+            entries = [(name, src) for name, src in entries if not is_plot_export(Path(name).parts[skip:])]
+        return entries
     keep = set(protocols)
     unknown = sorted(keep - set(protocol_runs(report_dir)))
     if unknown:
@@ -176,6 +196,8 @@ def report_entries(
         parts = rel.parts
         # The folders of the runs left out, whatever they hold.
         if parts[0] == "data" and len(parts) > 2 and parts[1] not in keep:
+            continue
+        if lean and is_plot_export(parts):
             continue
         name = f"{prefix}/{rel.as_posix()}"
         in_report = len(parts) == 2 and parts[0] == "report"

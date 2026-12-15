@@ -737,9 +737,19 @@ def server_upgrade(ssh: str, **remote):
     "-p", "--protocol", "protocols", multiple=True,
     help="Send only this protocol run, as data/ names it (e.g. rabi-0); repeat for more.",
 )
+@click.option(
+    "--lean", is_flag=True,
+    help="Leave out the standalone exports of the plots (data/*/report-*.html), which no server reads.",
+)
 @click.option("--json", "output_json", is_flag=True, help="Answer with the server's reply, as JSON.")
 def report_upload(
-    path: Path, server: str, token: str | None, username: str | None, protocols: tuple[str, ...], output_json: bool
+    path: Path,
+    server: str,
+    token: str | None,
+    username: str | None,
+    protocols: tuple[str, ...],
+    lean: bool,
+    output_json: bool,
 ):
     """Upload the report at PATH to SERVER, as the dashboard does.
 
@@ -747,7 +757,8 @@ def report_upload(
     download gives it. A server with authentication asks to sign in: with
     --token, or as --username. The report lands at the top of the server's
     reports; one of the same name there is never overwritten. With
-    --protocol, only those runs of the folder go, in a report of their own.
+    --protocol, only those runs of the folder go, in a report of their own;
+    with --lean, without the standalone exports of their plots.
     """
     from qibocamp.reports.send import SendError, send_report
 
@@ -758,7 +769,7 @@ def report_upload(
         )
     try:
         sent = send_report(
-            path, server, token=token, username=username, password=password, protocols=protocols
+            path, server, token=token, username=username, password=password, protocols=protocols, lean=lean
         )
     except SendError as error:
         raise click.ClickException(str(error)) from error

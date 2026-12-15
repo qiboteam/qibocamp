@@ -39,11 +39,12 @@ export function uploadFailure(status, detail = '') {
 
 /**
  * The path of the zip a report is uploaded as: all of it, or — given the ids
- * of some of its protocol runs — only those, in a report of their own.
+ * of some of its protocol runs — only those, in a report of their own; and,
+ * `lean`, without the standalone exports of their plots, which no server reads.
  */
-export function reportArchivePath(reportId, protocols = []) {
+export function reportArchivePath(reportId, protocols = [], { lean = false } = {}) {
   const base = `/api/reports/${encodeURIComponent(reportId)}/download/full`
-  const runs = [...new Set((protocols || []).filter(Boolean))]
-  if (!runs.length) return base
-  return `${base}?${runs.map(run => `protocols=${encodeURIComponent(run)}`).join('&')}`
+  const query = [...new Set((protocols || []).filter(Boolean))].map(run => `protocols=${encodeURIComponent(run)}`)
+  if (lean) query.push('lean=true')
+  return query.length ? `${base}?${query.join('&')}` : base
 }

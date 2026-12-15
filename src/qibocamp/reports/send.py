@@ -41,19 +41,22 @@ def is_report_folder(path: Path) -> bool:
     return (path / "meta.json").is_file() or (path / "report" / "meta.json").is_file()
 
 
-def zip_report(folder: Path, destination: Path, protocols: Sequence[str] | None = None) -> Path:
+def zip_report(
+    folder: Path, destination: Path, protocols: Sequence[str] | None = None, *, lean: bool = False
+) -> Path:
     """The zip of a report folder, under its own name, as a server receives it.
 
     Written to a file, not memory: a report holds all its data. Links are
     followed, so the archive holds files only, which a server requires. With
-    `protocols`, only those runs go, as a download of them gives them.
+    `protocols`, only those runs go, as a download of them gives them;
+    `lean`, without the standalone exports of their plots.
     """
     from fastapi import HTTPException
 
     from qibocamp.reports.bundle import report_entries, stream_zip
 
     try:
-        entries = report_entries(folder, folder.name, protocols)
+        entries = report_entries(folder, folder.name, protocols, lean=lean)
     except HTTPException as error:
         raise SendError(str(error.detail)) from error
     with open(destination, "wb") as archive:
@@ -93,10 +96,12 @@ def send_report(
     username: str | None = None,
     password: str | None = None,
     protocols: Sequence[str] | None = None,
+    lean: bool = False,
     transport: httpx.BaseTransport | None = None,
 ) -> Sent:
     """Upload the report at `path` — a folder, or the zip of one — to `server`;
-    of a folder, only the runs in `protocols`, when some are given."""
+    of a folder, only the runs in `protocols`, when some are given, and
+    without the standalone exports of their plots when `lean`."""
     server = server_address(server)
     path = Path(path).expanduser()
     if path.is_dir():
@@ -104,8 +109,8 @@ def send_report(
             raise SendError(f"{path} is not a report: there is no meta.json in it.")
     elif not (path.is_file() and zipfile.is_zipfile(path)):
         raise SendError(f"{path} is neither a report folder nor a zip archive.")
-    if protocols and not path.is_dir():
-        raise SendError("Only a report folder can be cut to some protocols, not a zip.")
+    if (protocols or lean) and not path.is_dir():
+        raise SendError("Only a report folder can be cut down, not a zip: it goes as it is.")
     with httpx.Client(timeout=TIMEOUT, transport=transport) as client, tempfile.TemporaryDirectory() as scratch:
         try:
             if token is None and username is not None:
@@ -120,7 +125,7 @@ def send_report(
             if not capability.json().get("accepted"):
                 hint = "sign in with --username, or --token" if not token else "this account may not upload there"
                 raise SendError(f"{server} does not accept this upload: {hint}.")
-            archive = path if path.is_file() else zip_report(path, Path(scratch) / f"{path.name}.zip", protocols)
+            archive = path if path.is_file() else zip_report(path, Path(scratch) / f"{path.name}.zip", protocols, lean=lean)
             with open(archive, "rb") as body:
                 response = client.post(f"{server}/api/uploads", content=body, headers=headers)
         except httpx.HTTPError as error:

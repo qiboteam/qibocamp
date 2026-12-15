@@ -1743,16 +1743,18 @@ def get_report_upload_path(
 def download_full_report_zip(
     report_id: str,
     protocols: Annotated[list[str] | None, Query()] = None,
+    lean: bool = False,
 ) -> StreamingResponse:
     """Download the report folder as a zip, compressed while it is sent.
 
     With `protocols` — repeated, ids of runs as `data/` names them — only
-    those runs go, in a report of their own: see `qibocamp.reports.bundle`.
+    those runs go, in a report of their own; `lean`, without the standalone
+    exports of their plots, which no server reads: see `qibocamp.reports.bundle`.
     """
     log_info(f"HTTP GET download full folder for '{report_id}'" + (f" ({len(protocols)} runs)" if protocols else ""))
     target_dir = resolve_report_dir(REPORT_ROOT_DIR, report_id)
     safe_name = target_dir.name.replace(":", "-")
-    entries = report_entries(target_dir, target_dir.name, protocols)
+    entries = report_entries(target_dir, target_dir.name, protocols, lean=lean)
     return StreamingResponse(
         stream_zip(entries),
         media_type="application/zip",

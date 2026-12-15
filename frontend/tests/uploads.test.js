@@ -32,4 +32,6 @@ test('a report is uploaded whole, or cut to some of its protocol runs', () => {
     reportArchivePath('r', ['twpa_frequency_offset-0', 'rabi-1', 'rabi-1', '']),
     '/api/reports/r/download/full?protocols=twpa_frequency_offset-0&protocols=rabi-1'
   )
+  assert.equal(reportArchivePath('r', [], { lean: true }), '/api/reports/r/download/full?lean=true')
+  assert.equal(reportArchivePath('r', ['a-0'], { lean: true }), '/api/reports/r/download/full?protocols=a-0&lean=true')
 })

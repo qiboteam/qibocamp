@@ -30,6 +30,8 @@ def make_session(root):
         (data / "data.json").write_text(json.dumps({"run": run}))
         (data / "data.npz").write_bytes(bytes(range(256)) * 64)
         (data / "results.json").write_text("{}")
+        (data / "report-0-0.html").write_text("<script>plotly</script>")
+        (data / "report-0-0.json").write_text("{}")
         (data / "execution_platform" / "parameters.json").write_text("{}")
     (session / "platform").mkdir()
     (session / "platform" / "parameters.json").write_text("{}")
@@ -132,3 +134,20 @@ def test_the_command_sends_only_the_runs_asked(server, tmp_path, monkeypatch):
     assert sorted(p.name for p in (destination / SESSION / "data").iterdir()) == ["twpa_snr-0"]
     refused = CliRunner().invoke(main, ["report", "upload", str(session), "http://testserver", "-p", "nope-0"])
     assert refused.exit_code == 1 and "nope-0" in refused.output
+
+
+def test_a_lean_zip_leaves_out_the_standalone_plot_pages_only(server, tmp_path):
+    session, client = server
+    (session / "index.html").write_text("<html>the report itself</html>")
+    whole = unzip(client.get(f"/api/reports/sessions/{SESSION}/download/full").content)
+    lean = unzip(client.get(f"/api/reports/sessions/{SESSION}/download/full", params={"lean": "true"}).content)
+    assert {name for name in whole if name.endswith(".html")} - set(lean) == {
+        f"{SESSION}/data/{run}/report-0-0.html" for run in RUNS
+    }
+    assert f"{SESSION}/index.html" in lean and f"{SESSION}/data/twpa_snr-0/report-0-0.json" in lean
+    sliced = dict(report_entries(session, SESSION, ["twpa_snr-0"], lean=True))
+    assert f"{SESSION}/data/twpa_snr-0/data.npz" in sliced
+    assert not any(name.endswith("report-0-0.html") for name in sliced)
+    archive = send.zip_report(session, tmp_path / "lean.zip", lean=True)
+    with zipfile.ZipFile(archive) as opened:
+        assert not any(name.endswith("report-0-0.html") for name in opened.namelist())

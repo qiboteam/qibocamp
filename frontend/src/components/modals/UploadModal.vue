@@ -98,6 +98,18 @@
           </div>
         </div>
 
+        <!-- The standalone exports of the plots: heavy, and read by no server. -->
+        <label class="flex items-start gap-2.5 rounded-xl bg-gray-50 px-3 py-2.5 text-xs cursor-pointer">
+          <input v-model="lean" type="checkbox" class="mt-0.5 accent-[#833dff]" :disabled="busy" />
+          <span>
+            <span class="block font-medium text-gray-900">Leave out the standalone plot pages</span>
+            <span class="block text-[11px] text-gray-500">
+              The <span class="font-mono">report-*.html</span> of each protocol: its plots again, with all of Plotly in each.
+              No server reads them, and they can be most of the transfer.
+            </span>
+          </span>
+        </label>
+
         <!-- How each report went. -->
         <ul v-if="results.length" class="space-y-1 text-xs">
           <li v-for="result in results" :key="result.id" class="flex items-start gap-2">
@@ -157,6 +169,8 @@ const runs = computed(() => props.reportIds.length === 1
   ? props.protocols.filter(run => run?.id)
   : [])
 const picked = ref([])
+/** Without the standalone plot pages: what makes most of a session's weight. */
+const lean = ref(true)
 const pickAll = all => { picked.value = all ? runs.value.map(run => run.id) : [] }
 /** The runs to send, or none for the whole report. */
 const slice = computed(() => picked.value.length === runs.value.length ? [] : picked.value)
@@ -218,7 +232,7 @@ async function upload() {
   for (const result of results.value) {
     try {
       result.text = 'Downloading…'
-      const download = await apiFetch(reportArchivePath(result.id, slice.value), {}, from.value)
+      const download = await apiFetch(reportArchivePath(result.id, slice.value, { lean: lean.value }), {}, from.value)
       if (!download.ok) throw new Error(`The report could not be downloaded (${download.status}).`)
       const archive = await readBlob(download)
       result.text = 'Uploading…'
@@ -249,6 +263,7 @@ watch(() => props.show, open => {
   results.value = []
   finished.value = false
   pickAll(true)
+  lean.value = true
   askAll()
 }, { immediate: true })
 </script>
