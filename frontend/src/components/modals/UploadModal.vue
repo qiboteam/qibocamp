@@ -5,6 +5,10 @@
   chosen, signed in as on it; a server known only by its address, only when
   it accepts uploads without signing in. A single report whose protocol runs
   are given can be cut to some of them: only their folders are sent.
+
+  When both servers can, nothing is relayed: the destination hands a ticket
+  for one upload, and the server the report is on sends it there itself.
+  Should that server not reach the destination, the dashboard relays.
 -->
 <template>
   <div
@@ -138,10 +142,10 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import { state, getActiveAuthToken } from '../../store.js'
-import { apiFetch, apiUploadCapability, apiUploadReport } from '../../api.js'
+import { apiFetch, apiSendReport, apiServerFeatures, apiUploadCapability, apiUploadReport, apiUploadTicket } from '../../api.js'
 import { normalizeUrl } from '../../utils/url.js'
 import { readBlob } from '../../utils/apiFiles.js'
-import { reportArchivePath, uploadDestinations, uploadFailure, uploadState } from '../../utils/uploads.js'
+import { canSendDirectly, reportArchivePath, sendOutcome, uploadDestinations, uploadFailure, uploadState } from '../../utils/uploads.js'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -222,28 +226,67 @@ const destination = computed(() => {
     (byAddress.value?.url === chosen.value && byAddress.value.state === 'ready' ? { url: byAddress.value.url } : null)
 })
 
+/** What a report sent was cut to, said after its name. */
+const cutNote = () => slice.value.length ? ` (${slice.value.length} of ${runs.value.length} protocols)` : ''
+
+/**
+ * Have the server the report is on send it itself, with a ticket of the
+ * destination: the name it landed as, or null to relay it instead.
+ */
+async function sendDirectly(result, target) {
+  try {
+    result.text = 'Asking for a ticket…'
+    const ticket = await apiUploadTicket(target)
+    if (!ticket.ok) return null
+    result.text = 'Sending from server to server…'
+    const response = await apiSendReport(result.id, {
+      url: normalizeUrl(target.url),
+      ticket: (await ticket.json()).ticket,
+      protocols: slice.value,
+      lean: lean.value
+    }, from.value)
+    const body = await response.json().catch(() => ({}))
+    const outcome = sendOutcome(response.status, body)
+    if (outcome.state === 'failed') throw new Error(outcome.text)
+    return outcome.state === 'done' ? body.name : null
+  } catch (error) {
+    if (error instanceof TypeError) return null // the request itself failed: relay
+    throw error
+  }
+}
+
+/** Download the report here, and upload it there: the name it landed as. */
+async function relay(result, target) {
+  result.text = 'Downloading…'
+  const download = await apiFetch(reportArchivePath(result.id, slice.value, { lean: lean.value }), {}, from.value)
+  if (!download.ok) throw new Error(`The report could not be downloaded (${download.status}).`)
+  const archive = await readBlob(download)
+  result.text = 'Uploading…'
+  const response = await apiUploadReport(archive, target)
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    throw new Error(uploadFailure(response.status, body.detail))
+  }
+  return (await response.json()).name
+}
+
 async function upload() {
   const target = destination.value
   if (!target) return
   busy.value = true
   finished.value = false
   results.value = props.reportIds.map(id => ({ id, state: 'working', text: 'Waiting…' }))
+  const [sourceFeatures, targetFeatures] = await Promise.all([apiServerFeatures(from.value), apiServerFeatures(target)])
+  const direct = canSendDirectly(sourceFeatures, targetFeatures, target.url)
   let sent = 0
   for (const result of results.value) {
     try {
-      result.text = 'Downloading…'
-      const download = await apiFetch(reportArchivePath(result.id, slice.value, { lean: lean.value }), {}, from.value)
-      if (!download.ok) throw new Error(`The report could not be downloaded (${download.status}).`)
-      const archive = await readBlob(download)
-      result.text = 'Uploading…'
-      const response = await apiUploadReport(archive, target)
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}))
-        throw new Error(uploadFailure(response.status, body.detail))
+      const name = direct ? await sendDirectly(result, target) : null
+      if (name) {
+        Object.assign(result, { state: 'ready', text: `Sent directly as ${name}${cutNote()}.` })
+      } else {
+        Object.assign(result, { state: 'ready', text: `Uploaded as ${await relay(result, target)}${cutNote()}.` })
       }
-      const body = await response.json()
-      const cut = slice.value.length ? ` (${slice.value.length} of ${runs.value.length} protocols)` : ''
-      Object.assign(result, { state: 'ready', text: `Uploaded as ${body.name}${cut}.` })
       sent += 1
     } catch (error) {
       Object.assign(result, { state: 'failed', text: error.message || 'The upload failed.' })

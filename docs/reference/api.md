@@ -35,9 +35,11 @@ is not the one it speaks.
   "version": "0.1.0a1",
   "api_version": 1,
   "commit": "0123456789abcdef0123456789abcdef01234567",
-  "features": ["graphql", "uploads", "archives", "notes", "live", "parameters", "progressive"]
+  "features": ["graphql", "uploads", "archives", "notes", "live", "parameters", "progressive", "upload-tickets", "send"]
 }
 ```
+
+`upload-tickets`: the server hands tickets for one upload ([`POST /api/uploads/tickets`](#post-apiuploadstickets)); `send`: it sends a report to another server with one ([`POST /api/reports/{report_id}/send`](#post-apireportsreport_idsend)).
 
 `progressive`: a report opens without generating anything, and the report socket generates its plots a batch at a time ([`WS /ws/reports/{report_id}`](#ws-wsreportsreport_id)).
 
@@ -61,6 +63,9 @@ Whether the caller may upload reports here: `{"accepted", "auth_enabled"}`. A se
 
 ### `POST /api/uploads`
 Receive a report: the body is the zip of one report folder, as `/api/reports/{id}/download/full` gives it (`Content-Type: application/zip`). It is checked — one top-level folder holding a `meta.json`, no absolute path, no `..`, no link, at most `QIBOCAMP_UPLOAD_LIMIT` bytes unpacked (4 GiB) — and unpacked at the top of the reports directory under its folder's name. Answers `{"id", "name"}`; `401` to sign in, `403` for an account the policy leaves out, `409` when a report of that name is already there, which is never overwritten, `413` when too large.
+
+### `POST /api/uploads/tickets`
+A ticket for one upload here, by the caller, within five minutes: `{"ticket", "expires_in", "max_bytes"}`. Only for a caller who may upload — `401`, `403` otherwise, as for an upload. It goes to `POST /api/uploads` in `X-Upload-Ticket`, in place of a sign-in, and is spent there, whatever comes of the upload; one expired, spent or forged is a `401`. It is signed with a key of its own, so it signs nobody in anywhere else. What the dashboard asks of a destination, for the server a report is on to send it there itself.
 
 ### Uploading a report by hand
 
@@ -399,7 +404,13 @@ regenerates the open report or preview only after confirmed success.
 ## 💾 On-the-Fly Downloads & Meta
 
 ### `GET /api/reports/{report_id}/download/full`
-Streams the entire calibration run directory as a compressed `.zip` archive.
+Streams the calibration run directory as a `.zip` archive, compressed while it is sent.
+
+- `protocols` (repeated): only these protocol runs, as `data/` names them (`twpa_frequency_offset-0`), in a report of their own: their folders, and `history.json`, the `stats` of `meta.json` and the cached plots of `report/` listing only them. A run the report has not is a `400`.
+- `lean=true`: without the standalone pages of each run's plots, `data/<run>/report-*.html`, which no server reads.
+
+### `POST /api/reports/{report_id}/send`
+Send the report to another server, from this one, streamed as it is zipped: `{"url", "ticket", "protocols", "lean"}`, the ticket from the destination's [`POST /api/uploads/tickets`](#post-apiuploadstickets), `protocols` and `lean` as for `download/full`. Answers the destination's `{"id", "name"}`; `400` for an address other than a plain `http(s)` one, `504` when the destination cannot be reached from here — for the caller to relay the upload itself — and `502` with `{"detail": {"status", "detail"}}` when it refused. Redirects are not followed. Editors and administrators.
 
 ### `GET /api/reports/{report_id}/download/new-platform`
 Streams the calibrated `new_platform/` configuration directory as a `.zip` archive.

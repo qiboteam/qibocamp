@@ -421,3 +421,20 @@ class AdminConfigResponse(BaseModel):
     reports_count: int
     users_count: int
     invites_count: int
+
+
+class UploadTicket(BaseModel):
+    """A ticket for one upload here, for another server to send a report with."""
+
+    ticket: str
+    expires_in: int
+    max_bytes: int
+
+
+class SendRequest(BaseModel):
+    """Send a report from this server to another, with a ticket of the other."""
+
+    url: str
+    ticket: str
+    protocols: list[str] | None = None
+    lean: bool = False

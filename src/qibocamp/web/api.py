@@ -35,6 +35,7 @@ from pydantic import BaseModel
 from qibocamp import __version__, auth, config, qibocal_environment
 from qibocamp.reports.actions import execute_bulk_action, infer_targets
 from qibocamp.reports.bundle import directory_entries, report_entries, stream_zip
+from qibocamp.reports.push import TICKET_HEADER, PushRefused, PushUnreachable, push_report
 from qibocamp.reports.upload import UploadError, receive_report, upload_limit
 from qibocamp.reports.archive import (
     create_archive,
@@ -67,6 +68,8 @@ from qibocamp.models import (
     UploadCapability,
     UploadPolicy,
     UploadResult,
+    UploadTicket,
+    SendRequest,
     FolderEntry,
     AdminConfigResponse,
     ArchiveCreateRequest,
@@ -922,6 +925,49 @@ def upload_capability(
     return UploadCapability(accepted=auth.may_upload(user), auth_enabled=auth.is_auth_enabled())
 
 
+@app.post("/api/uploads/tickets", response_model=UploadTicket, tags=["Reports"])
+def create_upload_ticket(
+    response: Response, user: Annotated[dict | None, Depends(get_current_user)]
+) -> UploadTicket:
+    """A ticket for one upload here, by the caller, within minutes: for the
+    server a report is on to send it here directly (`/api/reports/{id}/send`).
+
+    Only for a caller who may upload; it opens `POST /api/uploads` once,
+    with `X-Upload-Ticket`, and is no access token.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    if not auth.may_upload(user):
+        if user is None:
+            raise HTTPException(status_code=401, detail="Sign in to upload reports to this server.", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(status_code=403, detail="You may not upload reports to this server.")
+    limit = upload_limit()
+    return UploadTicket(
+        ticket=auth.create_upload_ticket(user, limit),
+        expires_in=int(auth.TICKET_TTL.total_seconds()),
+        max_bytes=limit,
+    )
+
+
+def _ticket_holder(request: Request, user: dict | None) -> tuple[dict | None, int | None]:
+    """Who uploads with the ticket of the request, if it has one, and up to how much.
+
+    A ticket is spent here, whatever comes of the upload; one forged,
+    expired or spent is a 401.
+    """
+    ticket = request.headers.get(TICKET_HEADER)
+    if not ticket:
+        return user, None
+    claims = auth.redeem_upload_ticket(ticket)
+    if claims is None:
+        raise HTTPException(status_code=401, detail="The upload ticket is not valid: expired, used, or of another server.")
+    holder = auth.get_user_by_id(claims["sub"])
+    if holder is None and not auth.is_auth_enabled():
+        holder = {"id": claims["sub"], "username": claims["sub"], "role": UserRole.ADMIN.value}
+    if holder is None:
+        raise HTTPException(status_code=401, detail="The upload ticket's user is no longer here.")
+    return {"id": holder["id"], "username": holder["username"], "role": holder["role"]}, int(claims.get("max") or 0)
+
+
 @app.post("/api/uploads", response_model=UploadResult, tags=["Reports"])
 async def upload_report(
     request: Request, user: Annotated[dict | None, Depends(get_current_user)]
@@ -930,7 +976,9 @@ async def upload_report(
 
     It lands at the top of the reports directory under its folder's name; a
     report of that name already here is a 409, and nothing is overwritten.
+    Sent by another server, it comes with a ticket instead of a sign-in.
     """
+    user, ticket_limit = _ticket_holder(request, user)
     if not auth.may_upload(user):
         if user is None:
             raise HTTPException(
@@ -939,7 +987,7 @@ async def upload_report(
                 headers={"WWW-Authenticate": "Bearer"},
             )
         raise HTTPException(status_code=403, detail="You may not upload reports to this server.")
-    limit = upload_limit()
+    limit = min(upload_limit(), ticket_limit) if ticket_limit else upload_limit()
     with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as received:
         path = Path(received.name)
         size = 0
@@ -1760,6 +1808,35 @@ def download_full_report_zip(
         media_type="application/zip",
         headers={"Content-Disposition": attachment(f"{safe_name}.zip")},
     )
+
+
+@app.post(
+    "/api/reports/{report_id:path}/send",
+    response_model=UploadResult,
+    tags=["Reports"],
+    dependencies=[Depends(require_editor)],
+)
+def send_report_to_server(report_id: str, request: SendRequest) -> UploadResult:
+    """Send the report straight to another server, with a ticket of that one.
+
+    The zip — all of it, or `protocols`, `lean` as for `download/full` — is
+    streamed there as it is written. A destination unreachable from here is a
+    504, for the dashboard to relay the upload itself; one that refuses it, a
+    502 telling its `status` and `detail`.
+    """
+    target_dir = resolve_report_dir(REPORT_ROOT_DIR, report_id)
+    entries = report_entries(target_dir, target_dir.name, request.protocols, lean=request.lean)
+    log_info(f"HTTP POST send '{report_id}' to {request.url}")
+    try:
+        pushed = push_report(entries, request.url, request.ticket)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except PushUnreachable as error:
+        raise HTTPException(status_code=504, detail=str(error)) from error
+    except PushRefused as error:
+        raise HTTPException(status_code=502, detail={"status": error.status_code, "detail": error.detail}) from error
+    log_info(f"Sent report {target_dir.name} to {request.url} as {pushed.name}")
+    return UploadResult(id=pushed.id, name=pushed.name)
 
 
 @app.get(

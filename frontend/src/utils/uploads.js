@@ -48,3 +48,40 @@ export function reportArchivePath(reportId, protocols = [], { lean = false } = {
   if (lean) query.push('lean=true')
   return query.length ? `${base}?${query.join('&')}` : base
 }
+
+// An address that means this very machine: from the server a report is on,
+// another one than the dashboard's, so never a destination to send to directly.
+const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/i
+
+/**
+ * Whether the server a report is on can send it to `destination` itself,
+ * with a ticket of that one, rather than the dashboard relaying it: both
+ * must say they can, by their `features`, and the destination's address
+ * must mean the same machine from there as from here.
+ */
+export function canSendDirectly(sourceFeatures = [], destinationFeatures = [], destinationUrl = '') {
+  let host = ''
+  try {
+    host = new URL(normalizeUrl(destinationUrl)).hostname
+  } catch {
+    return false
+  }
+  return Boolean(host) && !LOOPBACK.test(host) &&
+    sourceFeatures.includes('send') && destinationFeatures.includes('upload-tickets')
+}
+
+/**
+ * What the answer of a direct send means: `done`; `failed`, with why, when
+ * the destination refused the report itself — relaying would be refused
+ * alike; otherwise `relay`, for the dashboard to carry it: the destination
+ * unreachable from the source (504), its ticket refused — another server
+ * answering at that address, say — or a source that cannot send.
+ */
+export function sendOutcome(status, body = {}) {
+  if (status === 200) return { state: 'done' }
+  const refused = status === 502 && body?.detail && typeof body.detail === 'object' ? body.detail : null
+  if (refused && [403, 409, 413].includes(refused.status)) {
+    return { state: 'failed', text: uploadFailure(refused.status, refused.detail) }
+  }
+  return { state: 'relay' }
+}

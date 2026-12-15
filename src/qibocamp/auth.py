@@ -703,3 +703,55 @@ def may_upload(user: dict | None) -> bool:
     if upload["policy"] == "viewers":
         return True
     return upload["policy"] == "editors" and user.get("role") == UserRole.EDITOR.value
+
+
+# --- Upload tickets: one upload, for one user, within minutes ---
+#
+# What a server hands a user who may upload to it, for another server — the
+# one the report is on — to send it there directly, the dashboard relaying
+# nothing but the ticket. A ticket opens `POST /api/uploads` once, and
+# nothing else: it is signed with a key of its own, derived from the
+# server's, so that it never passes for an access token, and its id is
+# spent as it is used. Spent ids are kept in memory, until the ticket would
+# have expired anyway: the server is a single process.
+TICKET_TTL = timedelta(minutes=5)
+TICKET_SCOPE = "upload"
+_SPENT_TICKETS: dict[str, int] = {}
+_TICKETS_LOCK = threading.Lock()
+
+
+def _ticket_key() -> str:
+    return hashlib.sha256(f"qibocamp-upload-ticket:{get_jwt_secret()}".encode()).hexdigest()
+
+
+def create_upload_ticket(user: dict, max_bytes: int) -> str:
+    """A ticket for one upload of at most `max_bytes`, by `user`, within TICKET_TTL."""
+    now = datetime.now(timezone.utc)
+    payload = {
+        "scope": TICKET_SCOPE,
+        "sub": user["id"],
+        "jti": uuid.uuid4().hex,
+        "max": int(max_bytes),
+        "iat": int(now.timestamp()),
+        "exp": int((now + TICKET_TTL).timestamp()),
+    }
+    return jwt.encode(payload, _ticket_key(), algorithm="HS256")
+
+
+def redeem_upload_ticket(ticket: str) -> dict | None:
+    """The claims of a valid ticket, spending it; None for one forged, expired or spent."""
+    try:
+        claims = jwt.decode(ticket, _ticket_key(), algorithms=["HS256"], options={"require": ["exp", "jti", "sub"]})
+    except jwt.PyJWTError:
+        return None
+    if claims.get("scope") != TICKET_SCOPE:
+        return None
+    now = int(datetime.now(timezone.utc).timestamp())
+    with _TICKETS_LOCK:
+        for spent, expiry in list(_SPENT_TICKETS.items()):
+            if expiry < now:
+                del _SPENT_TICKETS[spent]
+        if claims["jti"] in _SPENT_TICKETS:
+            return None
+        _SPENT_TICKETS[claims["jti"]] = int(claims["exp"])
+    return claims

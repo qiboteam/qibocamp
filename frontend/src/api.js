@@ -169,6 +169,30 @@ export async function apiUploadReport(archive, server) {
   }, server)
 }
 
+/** What `server` says it can do: the `features` of its version, none when it does not say. */
+export async function apiServerFeatures(server) {
+  try {
+    const response = await apiFetch('/api/version', { cache: 'no-store' }, server)
+    return response.ok ? ((await response.json()).features || []) : []
+  } catch {
+    return []
+  }
+}
+
+/** A ticket for one upload to `server`, for another server to send a report with. */
+export async function apiUploadTicket(server) {
+  return apiFetch('/api/uploads/tickets', { method: 'POST', cache: 'no-store' }, server)
+}
+
+/** Have `server`, where the report is, send it to another itself, with that one's ticket. */
+export async function apiSendReport(reportId, request, server) {
+  return apiFetch(`/api/reports/${encodeURIComponent(reportId)}/send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request)
+  }, server)
+}
+
 /** Who may upload to the active server, beyond its administrators. Administrators. */
 export async function apiGetUploadPolicy(server = state.activeServer) {
   return apiFetch('/api/admin/uploads', { cache: 'no-store' }, server)
