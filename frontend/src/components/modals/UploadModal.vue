@@ -3,7 +3,8 @@
   servers: the reports are downloaded from the one they are on — the same
   zip as Download — and sent to the one chosen. Any registered server can be
   chosen, signed in as on it; a server known only by its address, only when
-  it accepts uploads without signing in.
+  it accepts uploads without signing in. A single report whose protocol runs
+  are given can be cut to some of them: only their folders are sent.
 -->
 <template>
   <div
@@ -77,6 +78,26 @@
           </label>
         </div>
 
+        <!-- Which runs of the report go: all, unless some are left out. -->
+        <div v-if="runs.length" class="rounded-xl border border-gray-100">
+          <div class="flex items-center justify-between gap-2 px-3 py-2 border-b border-gray-50">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-gray-400">Protocols</p>
+            <span class="text-[11px] text-gray-500">
+              {{ picked.length === runs.length ? 'All' : picked.length }} of {{ runs.length }}
+              <button type="button" class="ml-2 text-[#833dff] hover:underline cursor-pointer disabled:opacity-40" :disabled="busy" @click="pickAll(picked.length !== runs.length)">
+                {{ picked.length === runs.length ? 'None' : 'All' }}
+              </button>
+            </span>
+          </div>
+          <div class="max-h-40 overflow-y-auto divide-y divide-gray-50">
+            <label v-for="run in runs" :key="run.id" class="flex items-center gap-2.5 px-3 py-1.5 text-xs cursor-pointer hover:bg-purple-50/60">
+              <input v-model="picked" type="checkbox" class="accent-[#833dff]" :value="run.id" :disabled="busy" />
+              <span class="font-mono truncate flex-1" :title="run.id">{{ run.id }}</span>
+              <span v-if="run.name && run.name !== run.id" class="shrink-0 text-[11px] text-gray-400 truncate max-w-[45%]">{{ run.name }}</span>
+            </label>
+          </div>
+        </div>
+
         <!-- How each report went. -->
         <ul v-if="results.length" class="space-y-1 text-xs">
           <li v-for="result in results" :key="result.id" class="flex items-start gap-2">
@@ -94,7 +115,7 @@
         <button
           type="button"
           class="px-3 py-1.5 rounded-lg font-semibold bm-btn-primary cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-          :disabled="!destination || busy || !reportIds.length"
+          :disabled="!destination || busy || !reportIds.length || (runs.length > 0 && !picked.length)"
           @click="upload"
         >{{ busy ? 'Uploading…' : 'Upload' }}</button>
       </div>
@@ -108,14 +129,16 @@ import { state, getActiveAuthToken } from '../../store.js'
 import { apiFetch, apiUploadCapability, apiUploadReport } from '../../api.js'
 import { normalizeUrl } from '../../utils/url.js'
 import { readBlob } from '../../utils/apiFiles.js'
-import { uploadDestinations, uploadFailure, uploadState } from '../../utils/uploads.js'
+import { reportArchivePath, uploadDestinations, uploadFailure, uploadState } from '../../utils/uploads.js'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
   /** The reports to send, by id on the server they are on. */
   reportIds: { type: Array, default: () => [] },
   /** The server they are on: the active one, unless said otherwise. */
-  source: { type: Object, default: null }
+  source: { type: Object, default: null },
+  /** The protocol runs of the one report, `{ id, name }`, to pick among. */
+  protocols: { type: Array, default: () => [] }
 })
 const emit = defineEmits(['close', 'uploaded'])
 
@@ -128,6 +151,15 @@ const byAddress = ref(null)
 const busy = ref(false)
 const results = ref([])
 const finished = ref(false)
+
+/** The runs that can be picked: only for a single report. */
+const runs = computed(() => props.reportIds.length === 1
+  ? props.protocols.filter(run => run?.id)
+  : [])
+const picked = ref([])
+const pickAll = all => { picked.value = all ? runs.value.map(run => run.id) : [] }
+/** The runs to send, or none for the whole report. */
+const slice = computed(() => picked.value.length === runs.value.length ? [] : picked.value)
 
 const key = server => normalizeUrl(server.url)
 const answer = server => answers[key(server)] || { state: 'checking', text: 'Asking…' }
@@ -186,7 +218,7 @@ async function upload() {
   for (const result of results.value) {
     try {
       result.text = 'Downloading…'
-      const download = await apiFetch(`/api/reports/${encodeURIComponent(result.id)}/download/full`, {}, from.value)
+      const download = await apiFetch(reportArchivePath(result.id, slice.value), {}, from.value)
       if (!download.ok) throw new Error(`The report could not be downloaded (${download.status}).`)
       const archive = await readBlob(download)
       result.text = 'Uploading…'
@@ -196,7 +228,8 @@ async function upload() {
         throw new Error(uploadFailure(response.status, body.detail))
       }
       const body = await response.json()
-      Object.assign(result, { state: 'ready', text: `Uploaded as ${body.name}.` })
+      const cut = slice.value.length ? ` (${slice.value.length} of ${runs.value.length} protocols)` : ''
+      Object.assign(result, { state: 'ready', text: `Uploaded as ${body.name}${cut}.` })
       sent += 1
     } catch (error) {
       Object.assign(result, { state: 'failed', text: error.message || 'The upload failed.' })
@@ -215,6 +248,7 @@ watch(() => props.show, open => {
   byAddress.value = null
   results.value = []
   finished.value = false
+  pickAll(true)
   askAll()
 }, { immediate: true })
 </script>

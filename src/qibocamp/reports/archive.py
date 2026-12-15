@@ -6,7 +6,6 @@ storage directory with associated metadata.json and compact index.json.
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import re
@@ -51,19 +50,6 @@ def resolve_report_dir(root_dir: Path, report_id: str) -> Path:
         log_error(f"HTTP 404: Report '{report_id}' not found")
         raise HTTPException(status_code=404, detail=f"Report {report_id} not found")
     return target_dir
-
-
-def zip_directory(dir_path: Path, prefix: str = "") -> io.BytesIO:
-    """Compress a directory into an in-memory zip file stream."""
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for file_path in dir_path.rglob("*"):
-            if file_path.is_file():
-                rel = file_path.relative_to(dir_path)
-                arcname = str(Path(prefix) / rel) if prefix else str(rel)
-                zf.write(file_path, arcname=arcname)
-    buffer.seek(0)
-    return buffer
 
 
 def resolve_protocol_data_dir(target_dir: Path, protocol_id: str) -> Path | None:

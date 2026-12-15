@@ -275,7 +275,12 @@
     on the page itself, where no container of the sidebar can clip it.
   -->
   <Teleport to="body">
-    <upload-modal :show="showUpload" :report-ids="reportId ? [reportId] : []" @close="showUpload = false" />
+    <upload-modal
+      :show="showUpload"
+      :report-ids="reportId ? [reportId] : []"
+      :protocols="protocols"
+      @close="showUpload = false"
+    />
   </Teleport>
 </template>
 

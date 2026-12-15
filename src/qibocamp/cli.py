@@ -733,14 +733,21 @@ def server_upgrade(ssh: str, **remote):
 @click.argument("server")
 @click.option("--token", envvar="QIBOCAMP_TOKEN", help="Sign in with this token (also QIBOCAMP_TOKEN).")
 @click.option("-u", "--username", help="Sign in as this user; the password is asked, or taken from QIBOCAMP_PASSWORD.")
+@click.option(
+    "-p", "--protocol", "protocols", multiple=True,
+    help="Send only this protocol run, as data/ names it (e.g. rabi-0); repeat for more.",
+)
 @click.option("--json", "output_json", is_flag=True, help="Answer with the server's reply, as JSON.")
-def report_upload(path: Path, server: str, token: str | None, username: str | None, output_json: bool):
+def report_upload(
+    path: Path, server: str, token: str | None, username: str | None, protocols: tuple[str, ...], output_json: bool
+):
     """Upload the report at PATH to SERVER, as the dashboard does.
 
     PATH is a report folder, sent under its own name, or the zip of one, as a
     download gives it. A server with authentication asks to sign in: with
     --token, or as --username. The report lands at the top of the server's
-    reports; one of the same name there is never overwritten.
+    reports; one of the same name there is never overwritten. With
+    --protocol, only those runs of the folder go, in a report of their own.
     """
     from qibocamp.reports.send import SendError, send_report
 
@@ -750,7 +757,9 @@ def report_upload(path: Path, server: str, token: str | None, username: str | No
             f"Password for {username}", hide_input=True
         )
     try:
-        sent = send_report(path, server, token=token, username=username, password=password)
+        sent = send_report(
+            path, server, token=token, username=username, password=password, protocols=protocols
+        )
     except SendError as error:
         raise click.ClickException(str(error)) from error
     if output_json:

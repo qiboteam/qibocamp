@@ -36,3 +36,14 @@ export function uploadFailure(status, detail = '') {
   if (status === 403) return 'Your account may not upload there.'
   return detail || `The server answered ${status}.`
 }
+
+/**
+ * The path of the zip a report is uploaded as: all of it, or — given the ids
+ * of some of its protocol runs — only those, in a report of their own.
+ */
+export function reportArchivePath(reportId, protocols = []) {
+  const base = `/api/reports/${encodeURIComponent(reportId)}/download/full`
+  const runs = [...new Set((protocols || []).filter(Boolean))]
+  if (!runs.length) return base
+  return `${base}?${runs.map(run => `protocols=${encodeURIComponent(run)}`).join('&')}`
+}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { uploadDestinations, uploadFailure, uploadState } from '../src/utils/uploads.js'
+import { reportArchivePath, uploadDestinations, uploadFailure, uploadState } from '../src/utils/uploads.js'
 
 test('a report goes to any registered server but its own', () => {
   const servers = [{ id: 'a', url: 'http://a.example/' }, { id: 'b', url: 'http://b.example' }, { id: 'c' }]
@@ -23,4 +23,13 @@ test('a failed upload says why', () => {
   assert.equal(uploadFailure(409, 'A report named run is already on this server.'), 'A report named run is already on this server.')
   assert.equal(uploadFailure(403), 'Your account may not upload there.')
   assert.equal(uploadFailure(500), 'The server answered 500.')
+})
+
+test('a report is uploaded whole, or cut to some of its protocol runs', () => {
+  assert.equal(reportArchivePath('sessions/abc'), '/api/reports/sessions%2Fabc/download/full')
+  assert.equal(reportArchivePath('r', []), '/api/reports/r/download/full')
+  assert.equal(
+    reportArchivePath('r', ['twpa_frequency_offset-0', 'rabi-1', 'rabi-1', '']),
+    '/api/reports/r/download/full?protocols=twpa_frequency_offset-0&protocols=rabi-1'
+  )
 })

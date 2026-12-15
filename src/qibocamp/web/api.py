@@ -34,6 +34,7 @@ from pydantic import BaseModel
 
 from qibocamp import __version__, auth, config, qibocal_environment
 from qibocamp.reports.actions import execute_bulk_action, infer_targets
+from qibocamp.reports.bundle import directory_entries, report_entries, stream_zip
 from qibocamp.reports.upload import UploadError, receive_report, upload_limit
 from qibocamp.reports.archive import (
     create_archive,
@@ -48,7 +49,6 @@ from qibocamp.reports.archive import (
     resolve_report_dir,
     restore_archive,
     update_archive,
-    zip_directory,
 )
 from qibocamp.web.docs import DOCS_NAVIGATION, resolve_docs_content
 from qibocamp.reports.generator import get_report_protocols, regenerate_report
@@ -1740,14 +1740,21 @@ def get_report_upload_path(
     tags=["Reports"],
     dependencies=[Depends(require_viewer)],
 )
-def download_full_report_zip(report_id: str) -> StreamingResponse:
-    """Download full protocol report folder compressed on the fly as a zip archive."""
-    log_info(f"HTTP GET download full folder for '{report_id}'")
+def download_full_report_zip(
+    report_id: str,
+    protocols: Annotated[list[str] | None, Query()] = None,
+) -> StreamingResponse:
+    """Download the report folder as a zip, compressed while it is sent.
+
+    With `protocols` — repeated, ids of runs as `data/` names them — only
+    those runs go, in a report of their own: see `qibocamp.reports.bundle`.
+    """
+    log_info(f"HTTP GET download full folder for '{report_id}'" + (f" ({len(protocols)} runs)" if protocols else ""))
     target_dir = resolve_report_dir(REPORT_ROOT_DIR, report_id)
     safe_name = target_dir.name.replace(":", "-")
-    buffer = zip_directory(target_dir, prefix=target_dir.name)
+    entries = report_entries(target_dir, target_dir.name, protocols)
     return StreamingResponse(
-        buffer,
+        stream_zip(entries),
         media_type="application/zip",
         headers={"Content-Disposition": attachment(f"{safe_name}.zip")},
     )
@@ -1769,9 +1776,8 @@ def download_new_platform_zip(report_id: str) -> StreamingResponse:
             status_code=404, detail=f"new_platform not found for report {report_id}"
         )
     safe_name = target_dir.name.replace(":", "-")
-    buffer = zip_directory(new_plat, prefix="new_platform")
     return StreamingResponse(
-        buffer,
+        stream_zip(directory_entries(new_plat, "new_platform")),
         media_type="application/zip",
         headers={
             "Content-Disposition": attachment(f"{safe_name}_new_platform.zip")
@@ -1795,9 +1801,8 @@ def download_old_platform_zip(report_id: str) -> StreamingResponse:
             status_code=404, detail=f"platform not found for report {report_id}"
         )
     safe_name = target_dir.name.replace(":", "-")
-    buffer = zip_directory(plat, prefix="platform")
     return StreamingResponse(
-        buffer,
+        stream_zip(directory_entries(plat, "platform")),
         media_type="application/zip",
         headers={
             "Content-Disposition": attachment(f"{safe_name}_old_platform.zip")
@@ -1829,9 +1834,8 @@ def download_protocol_data_zip(report_id: str, protocol_id: str) -> StreamingRes
 
     safe_rep = target_dir.name.replace(":", "-")
     safe_proto = data_dir.name.replace(":", "-")
-    buffer = zip_directory(data_dir, prefix=data_dir.name)
     return StreamingResponse(
-        buffer,
+        stream_zip(directory_entries(data_dir, data_dir.name)),
         media_type="application/zip",
         headers={
             "Content-Disposition": attachment(f"{safe_rep}_{safe_proto}.zip")
