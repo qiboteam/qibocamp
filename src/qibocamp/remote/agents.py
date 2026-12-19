@@ -131,6 +131,7 @@ def remove_environment(
     ssh: str | None = None,
     via: str | None = None,
     timeout: float = 300.0,
+    status=None,
 ) -> dict:
     """Delete the managed environment of the configuration `name`, for qibocal-agent to make again.
 
@@ -140,7 +141,9 @@ def remove_environment(
     configuration is used — this machine, or `via`, the SSH destination of the
     machine it is kept for, that `ssh` is then reached from. qibocal-agent
     creates it again, from the configuration alone, the next time it starts.
+    `status`, when given, is told what happens, a line at a time.
     """
+    say = status or (lambda message: None)
     if not NAME.fullmatch(name) or name in RESERVED:
         raise click.ClickException(f"Invalid agent name: {name!r}.")
     venv = name if venv is None else venv.strip()
@@ -162,6 +165,8 @@ def remove_environment(
     else:
         destination = "this machine"
         command = [sys.executable, "-c", REMOVE_ENVIRONMENT, request]
+    where = f"{ssh}, reached from {destination}" if via and ssh else destination
+    say(f"Deleting the environment {venv} of {name} on {where}.")
     try:
         completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as error:
@@ -169,7 +174,17 @@ def remove_environment(
     if completed.returncode:
         detail = (completed.stderr or completed.stdout).strip() or f"status {completed.returncode}"
         raise click.ClickException(f"On {destination}: {detail}")
-    return json.loads(completed.stdout.strip().splitlines()[-1])
+    lines = completed.stdout.strip().splitlines()
+    # Whatever the host said besides the answer — a login banner, a warning — goes to the log too.
+    for line in [*completed.stderr.strip().splitlines(), *lines[:-1]]:
+        say(line)
+    answer = json.loads(lines[-1])
+    if answer.get("removed"):
+        say(f"Deleted {answer['path']}.")
+    else:
+        say(f"{answer['path']} does not exist yet: nothing to delete.")
+    say(f"qibocal-agent creates the environment of {name} again the next time it starts.")
+    return answer
 
 
 # The tools an assistant registers, `qibocal-agent`, installed by the

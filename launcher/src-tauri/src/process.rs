@@ -827,6 +827,36 @@ pub fn rebuild_notebook(
     supervisor.spawn(&app, "update", label, detail, arguments, None, None)
 }
 
+/// Delete the managed environment of an agent configuration, for
+/// qibocal-agent to create again the next time it starts:
+/// `qibocamp agents rebuild NAME`, where its calibration server starts —
+/// `ssh`, the configuration's destination, reached from `via`, the machine it
+/// is kept for, when it is kept for one — supervised like any other process,
+/// so its output is in Running.
+#[tauri::command]
+pub fn rebuild_agent_environment(
+    app: AppHandle,
+    supervisor: State<Supervisor>,
+    name: String,
+    venv: Option<String>,
+    ssh: Option<String>,
+    via: Option<String>,
+) -> Result<ProcessInfo, String> {
+    let mut arguments = vec!["agents".to_string(), "rebuild".to_string(), name.clone()];
+    push_text(&mut arguments, "--venv", venv.clone());
+    push_text(&mut arguments, "--ssh", ssh.clone());
+    push_text(&mut arguments, "--via", via.clone());
+    let text = |value: &Option<String>| value.clone().map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
+    let host = match (text(&ssh), text(&via)) {
+        (Some(ssh), Some(via)) => format!("ssh {ssh} via {via}"),
+        (Some(ssh), None) => format!("ssh {ssh}"),
+        (None, Some(via)) => format!("ssh {via}"),
+        (None, None) => "this machine".to_string(),
+    };
+    let detail = format!("{host} · {}", text(&venv).unwrap_or_else(|| name.clone()));
+    supervisor.spawn(&app, "update", format!("Regenerate agent env {name}"), detail, arguments, None, None)
+}
+
 /// Install qibocal-agent where the launcher keeps it, at a branch, tag or
 /// commit: `qibocamp agents install`, as a process of its own in Running.
 #[tauri::command]

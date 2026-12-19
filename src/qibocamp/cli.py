@@ -460,10 +460,12 @@ def agents_rebuild(name: str, venv: str | None, ssh: str | None, via: str | None
     Where its calibration server starts, resolved as qibocal-agent resolves
     it, under `~/.cache/qibocal/agents/envs` unless absolute; qibocal-agent
     creates it again, from the configuration alone, the next time it starts.
+    What happens is told on standard error; the answer, as JSON, on standard output.
     """
     from qibocamp.remote.agents import remove_environment
 
-    click.echo(json.dumps(remove_environment(name, venv, ssh, via)))
+    answer = remove_environment(name, venv, ssh, via, status=lambda message: click.echo(message, err=True))
+    click.echo(json.dumps(answer))
 
 
 @agents.command(name="install")

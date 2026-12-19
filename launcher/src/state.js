@@ -572,6 +572,7 @@ export async function restartProcess(process) {
   if (launch.kind === 'rebuild') return rebuildNotebook(launch.rerun || launch.options)
   if (launch.kind === 'agent') return startAgent(launch.options)
   if (launch.kind === 'tools') return installAgentTools(launch.options.reference)
+  if (launch.kind === 'agent-rebuild') return rebuildAgentEnvironment(launch.options)
   return startServer(launch.options, { url: launch.url || process.url })
 }
 
@@ -967,6 +968,27 @@ export async function installAgentTools(reference = 'main') {
   recordLaunch(info.id, { kind: 'tools', options: { reference }, url: null })
   mergeProcess(info)
   return info
+}
+
+/**
+ * Delete the managed environment of an agent configuration — `{ name, venv,
+ * ssh, via }`, as `agentEnvironment` gives it — as a process of its own in Running.
+ */
+export async function rebuildAgentEnvironment(environment) {
+  const info = await withQibocamp(() => desktop.rebuildAgentEnvironment(environment))
+  recordLaunch(info.id, { kind: 'agent-rebuild', options: { ...environment }, url: null })
+  mergeProcess(info)
+  return info
+}
+
+/** The regeneration of an agent environment that goes on, if any: `environment` as `agentEnvironment` gives it. */
+export function agentRebuildOf(environment) {
+  if (!environment) return null
+  return state.processes.find(process => {
+    const options = state.launches[process.id]?.kind === 'agent-rebuild' ? state.launches[process.id].options : null
+    return options && (process.status === 'running' || process.status === 'stopping') &&
+      options.name === environment.name && (options.via || null) === (environment.via || null)
+  }) || null
 }
 
 /** The saved prompts of autonomous runs, kept in launcher.json. */

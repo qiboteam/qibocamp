@@ -130,3 +130,14 @@ def test_the_rebuild_command_answers_json():
     assert result.exit_code == 0, result.output
     assert remove.call_args.args == ("lab", None, "login", "me@host")
     assert json.loads(result.output) == {"path": "p", "removed": True}
+
+
+def test_the_rebuild_command_tells_what_it_deletes(tmp_path, monkeypatch):
+    path = managed_environment(tmp_path, monkeypatch)
+    result = CliRunner().invoke(main, ["agents", "rebuild", "lab"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {"path": str(path.resolve()), "removed": True}, "stdout stays the answer alone"
+    assert "Deleting the environment lab of lab on this machine." in result.stderr
+    assert f"Deleted {path.resolve()}." in result.stderr
+    again = CliRunner().invoke(main, ["agents", "rebuild", "lab"])
+    assert "does not exist yet: nothing to delete." in again.stderr

@@ -104,15 +104,17 @@
             <button
               type="button"
               class="lx-action"
-              :disabled="rebuilding === item.key || Boolean(runningOf(item)) || !agentEnvironment(item)"
+              :disabled="regenerating(item) || Boolean(runningOf(item)) || !agentEnvironment(item)"
               :title="!agentEnvironment(item)
                 ? 'It runs a server interpreter of its own: there is no managed environment to regenerate'
                 : runningOf(item)
                   ? 'Stop its run first: the environment is in use'
-                  : 'Delete its managed environment entirely; qibocal-agent creates it again from the configuration the next time it starts'"
+                  : regenerating(item)
+                    ? 'Being regenerated: its output is in Running'
+                    : 'Delete its managed environment entirely; qibocal-agent creates it again from the configuration the next time it starts'"
               @click="rebuild(item)"
             >
-              <RefreshCw class="w-3.5 h-3.5" :class="{ 'lx-spin': rebuilding === item.key }" /> {{ rebuilding === item.key ? 'Regenerating…' : 'Regenerate env' }}
+              <RefreshCw class="w-3.5 h-3.5" :class="{ 'lx-spin': regenerating(item) }" /> {{ regenerating(item) ? 'Regenerating…' : 'Regenerate env' }}
             </button>
             <button type="button" class="lx-action" title="Edit it" @click="toggleEdit(item)">
               <Pencil class="w-3.5 h-3.5" /> Edit
@@ -202,8 +204,8 @@ import { Bookmark, Files, LayoutDashboard, Pencil, Play, Plus, RefreshCw, Settin
 import AgentForm from '../components/AgentForm.vue'
 import { confirmAction, desktop, openExternal } from '../bridge.js'
 import {
-  state, attempt, fail, notebookReportsServer, notify, refreshAgents,
-  savePrompt, savedPrompts, startAgent, startNotebookReports
+  state, agentRebuildOf, attempt, fail, notebookReportsServer, notify, rebuildAgentEnvironment,
+  refreshAgents, savePrompt, savedPrompts, startAgent, startNotebookReports
 } from '../state.js'
 import { usePageKeys } from '../composables/pageKeys.js'
 import {
@@ -417,12 +419,18 @@ async function rebuild(item) {
   )
   if (!confirmed) return
   rebuilding.value = item.key
-  const answer = await attempt(() => desktop.rebuildAgentEnvironment(environment), null, 'agents')
+  const started = await attempt(
+    () => rebuildAgentEnvironment(environment),
+    `Regenerating the environment of ${item.name}; its output is in Running.`,
+    'processes'
+  )
   rebuilding.value = null
-  if (answer === undefined) return
-  notify(answer?.removed
-    ? `The environment of ${item.name} is deleted; qibocal-agent creates it again the next time it starts.`
-    : `${item.name} had no environment yet; qibocal-agent creates it the next time it starts.`, 'agents')
+  if (started) router.push({ name: 'processes' })
+}
+
+/** Whether its environment is being regenerated: asked for, or a process in Running. */
+function regenerating(item) {
+  return rebuilding.value === item.key || Boolean(agentRebuildOf(agentEnvironment(item)))
 }
 
 /** The run of this configuration, while it lasts. */
